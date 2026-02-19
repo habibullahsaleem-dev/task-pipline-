@@ -1,0 +1,77 @@
+parameters:
+  - name: serviceName
+    type: string
+  - name: language
+    type: string
+  - name: path
+    type: string
+
+jobs:
+  - job: BuildTestJob
+    displayName: Build & Test ${{ parameters.serviceName }}
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+      - checkout: self
+
+      - script: |
+          echo "Running build for ${{ parameters.serviceName }}"
+        displayName: 'Echo Service Name'
+
+      # Cache dependencies
+      - task: Cache@2
+        inputs:
+          key: 'npm | "$(Agent.OS)" | ${{ parameters.path }}/package-lock.json'
+          path: ${{ parameters.path }}/node_modules
+        condition: eq('${{ parameters.language }}', 'node')
+
+      - task: Cache@2
+        inputs:
+          key: 'pip | "$(Agent.OS)" | ${{ parameters.path }}/requirements.txt'
+          path: ${{ parameters.path }}/.venv
+        condition: eq('${{ parameters.language }}', 'python')
+
+      - task: Cache@2
+        inputs:
+          key: 'dotnet | "$(Agent.OS)" | ${{ parameters.path }}/**/*.csproj'
+          path: $(Pipeline.Workspace)/.nuget/packages
+        condition: eq('${{ parameters.language }}', 'dotnet')
+
+      # Build & Test
+      - script: |
+          if [ '${{ parameters.language }}' == 'node' ]; then
+              cd ${{ parameters.path }}
+              npm install
+              npm test -- --coverage
+          elif [ '${{ parameters.language }}' == 'python' ]; then
+              python -m venv .venv
+              source .venv/bin/activate
+              pip install -r ${{ parameters.path }}/requirements.txt
+              pytest ${{ parameters.path }}/tests --cov=$${{ parameters.path }} --cov-fail-under=80
+          elif [ '${{ parameters.language }}' == 'dotnet' ]; then
+              dotnet restore ${{ parameters.path }}
+              dotnet build ${{ parameters.path }} --configuration Release
+              dotnet test ${{ parameters.path }} --configuration Release /p:CollectCoverage=true /p:CoverletOutputFormat=cobertura
+          fi
+        displayName: Build & Test
+
+      # Security Scan
+      - script: |
+          if [ '${{ parameters.language }}' == 'node' ]; then
+              cd ${{ parameters.path }}
+              npm audit --audit-level=high
+          elif [ '${{ parameters.language }}' == 'python' ]; then
+              bandit -r ${{ parameters.path }} -ll
+          elif [ '${{ parameters.language }}' == 'dotnet' ]; then
+              dotnet list ${{ parameters.path }} package --vulnerable
+          fi
+        displayName: Security Scan
+
+      # Publish Artifact
+      - task: PublishPipelineArtifact@1
+        inputs:
+          targetPath: ${{ parameters.path }}
+          artifact: ${{ parameters.serviceName }}_$(Build.BuildId)
+          publishLocation: pipeline
+        displayName: 'Publish Artifact'
+

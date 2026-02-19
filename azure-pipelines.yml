@@ -1,0 +1,83 @@
+trigger:
+  branches:
+    include:
+      - dev
+      - main
+
+pr:
+  branches:
+    include:
+      - dev
+      - main
+
+variables:
+  buildConfiguration: 'Release'
+  customBuildNumber: 'SR-$(Date:yyyyMMdd)$(Rev:.r)'
+
+name: $(customBuildNumber)
+
+stages:
+  - stage: BuildAndTest
+    displayName: Build & Test Services
+    jobs:
+      - job: InventoryServiceJob
+        displayName: InventoryService
+        condition: |
+          or
+          (contains(variables['Build.ChangedFiles'], 'InventoryService/'), eq(variables['Build.Reason'], 'Manual'))
+        steps:
+          - template: build-template.yml
+            parameters:
+              serviceName: 'InventoryService'
+              language: 'node'
+              path: 'InventoryService'
+
+      - job: OrderServiceJob
+        displayName: OrderService
+        condition: |
+          or
+          (contains(variables['Build.ChangedFiles'], 'OrderService/'), eq(variables['Build.Reason'], 'Manual'))
+        steps:
+          - template: build-template.yml
+            parameters:
+              serviceName: 'OrderService'
+              language: 'dotnet'
+              path: 'OrderService'
+
+      - job: NotificationServiceJob
+        displayName: NotificationService
+        condition: |
+          or
+          (contains(variables['Build.ChangedFiles'], 'NotificationService/'), eq(variables['Build.Reason'], 'Manual'))
+        steps:
+          - template: build-template.yml
+            parameters:
+              serviceName: 'NotificationService'
+              language: 'python'
+              path: 'NotificationService'
+
+  - stage: PromoteToStaging
+    displayName: Promote to Staging
+    condition: eq(variables['Build.SourceBranch'], 'refs/heads/main')
+    jobs:
+      - deployment: StagingDeployment
+        environment: 'Staging'
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: DownloadPipelineArtifact@2
+                  inputs:
+                    artifactName: 'InventoryService_$(Build.BuildId)'
+                    targetPath: '$(Pipeline.Workspace)/InventoryService'
+                - task: DownloadPipelineArtifact@2
+                  inputs:
+                    artifactName: 'OrderService_$(Build.BuildId)'
+                    targetPath: '$(Pipeline.Workspace)/OrderService'
+                - task: DownloadPipelineArtifact@2
+                  inputs:
+                    artifactName: 'NotificationService_$(Build.BuildId)'
+                    targetPath: '$(Pipeline.Workspace)/NotificationService'
+                - script: echo "Deploying services to staging..."
+                  displayName: Deploy step
+
